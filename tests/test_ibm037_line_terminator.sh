@@ -366,24 +366,40 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Test 14: -Xrenormalize merge of a canonical blob containing U+0085 must
-# not die at the ambiguity gate. renormalize_buffer() runs the virtual
-# smudge+clean over blob content; the 0x25 bytes there are genuine NEL
-# characters written by our own smudge, so the gate must not apply
-# (CONV_FROM_CANONICAL_BLOB).
+# Test 14: -Xrenormalize three-way merge of canonical blobs containing
+# U+0085 must not die at the ambiguity gate. renormalize_buffer() runs the
+# virtual smudge+clean over blob content during the merge; the 0x25 bytes
+# there are genuine NEL characters written by our own smudge, so the gate
+# must not apply (CONV_FROM_CANONICAL_BLOB). Divergent edits on both sides
+# force a real three-way merge (no fast-forward) over the NEL line.
 # ---------------------------------------------------------------------------
 setup_repo IBM-037 "$TEST_ROOT/sm037x"
-BLOB_X=$("$GIT_BIN" hash-object -w "$TEST_ROOT/nel.ascii")
+# Base: genuine NEL content between two lines that each side will edit
+printf 'FIRST\nUNCHANGED\nA\302\205B\nUNCHANGED\nLAST\n' > "$TEST_ROOT/base-x.ascii"
+BLOB_X=$("$GIT_BIN" hash-object -w "$TEST_ROOT/base-x.ascii")
 "$GIT_BIN" update-index --add --cacheinfo 100644,"$BLOB_X",test.asm
 "$GIT_BIN" commit -qm base
 "$GIT_BIN" checkout -f -q -b side HEAD
-printf 'UDIR    TITLE '\''SIDE CHANGE'\''\n' > "$TEST_ROOT/side.ascii"
-BLOB_S=$("$GIT_BIN" hash-object -w "$TEST_ROOT/side.ascii")
+printf 'SIDE\nUNCHANGED\nA\302\205B\nUNCHANGED\nLAST\n' > "$TEST_ROOT/side-x.ascii"
+BLOB_S=$("$GIT_BIN" hash-object -w "$TEST_ROOT/side-x.ascii")
 "$GIT_BIN" update-index --add --cacheinfo 100644,"$BLOB_S",test.asm
 "$GIT_BIN" commit -qm side
-"$GIT_BIN" checkout -f -q master 2>/dev/null || "$GIT_BIN" checkout -f -q main
-if "$GIT_BIN" merge -X renormalize side >"$TEST_ROOT/merge.out" 2>"$TEST_ROOT/merge.err" && \
-   ! grep -q "fatal:.*ambiguous between a legacy" "$TEST_ROOT/merge.err"; then
+SIDE_COMMIT=$("$GIT_BIN" rev-parse HEAD)
+"$GIT_BIN" checkout -f -q -b ours HEAD~1
+printf 'FIRST\nUNCHANGED\nA\302\205B\nUNCHANGED\nOURS\n' > "$TEST_ROOT/ours-x.ascii"
+BLOB_O=$("$GIT_BIN" hash-object -w "$TEST_ROOT/ours-x.ascii")
+"$GIT_BIN" update-index --add --cacheinfo 100644,"$BLOB_O",test.asm
+"$GIT_BIN" commit -qm ours
+# Sync the working tree with the index so the merge starts clean; a dirty
+# worktree would stage the genuine-NEL bytes via the merge's stash path,
+# which is the designed gate behavior, not what this test isolates.
+"$GIT_BIN" checkout -f -q -- test.asm
+printf 'SIDE\nUNCHANGED\nA\302\205B\nUNCHANGED\nOURS\n' > "$TEST_ROOT/expected-x.ascii"
+EXPECTED_X=$("$GIT_BIN" hash-object "$TEST_ROOT/expected-x.ascii")
+if "$GIT_BIN" merge --no-edit -X renormalize side >"$TEST_ROOT/merge.out" 2>"$TEST_ROOT/merge.err" && \
+   ! grep -q "fatal:.*ambiguous between a legacy" "$TEST_ROOT/merge.err" && \
+   [ "$("$GIT_BIN" rev-parse HEAD^2)" = "$SIDE_COMMIT" ] && \
+   [ "$("$GIT_BIN" rev-parse HEAD:test.asm)" = "$EXPECTED_X" ]; then
     # Read-path warnings are expected here: the merged working-tree file
     # genuinely contains NEL characters (0x25), which the read paths flag.
     # What must NOT happen is the staging gate dying on the merge's own
@@ -391,7 +407,7 @@ if "$GIT_BIN" merge -X renormalize side >"$TEST_ROOT/merge.out" 2>"$TEST_ROOT/me
     tap_result ok "-Xrenormalize merge accepts canonical U+0085 blob"
 else
     tap_result not_ok "-Xrenormalize merge accepts canonical U+0085 blob" \
-        "$(grep -m1 fatal "$TEST_ROOT/merge.err" || head -2 "$TEST_ROOT/merge.err")"
+        "expected: $EXPECTED_X, got: $("$GIT_BIN" rev-parse HEAD:test.asm 2>/dev/null); $(grep -m1 fatal "$TEST_ROOT/merge.err" || head -2 "$TEST_ROOT/merge.err")"
 fi
 
 # ---------------------------------------------------------------------------
