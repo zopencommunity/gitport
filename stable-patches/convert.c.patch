@@ -1,5 +1,5 @@
 diff --git a/convert.c b/convert.c
-index 0365068..6bff827 100644
+index 0365068..988e7ff 100644
 --- a/convert.c
 +++ b/convert.c
 @@ -6,6 +6,7 @@
@@ -198,7 +198,7 @@ index 0365068..6bff827 100644
 +			}
 +		}
 +		if (has_025)
-+			warning(_("'%s': IBM-037 file contains 0x25 byte(s), which are read as NEL characters; if this working tree predates the NEL line-terminator fix, refresh the file with 'git checkout -- <file>' (or re-clone) before committing"),
++			warning(_("'%s': IBM-037 file contains 0x25 byte(s), which are read as NEL characters; if this working tree predates the NEL line-terminator fix, restore the index entry and working-tree file from a known-clean state (e.g. 'git checkout HEAD -- <file>') instead of committing the converted content"),
 +				path);
 +		src = src_copy;
 +	}

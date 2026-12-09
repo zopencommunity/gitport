@@ -129,7 +129,7 @@ fi
 # test 1 plus this round trip are the meaningful assertions; consumers like
 # DBB/Java read raw bytes with binary mode and treat 0x15 as the separator.
 # ---------------------------------------------------------------------------
-"$GIT_BIN" add test.asm
+"$GIT_BIN" add --renormalize test.asm
 NEW_BLOB=$("$GIT_BIN" rev-parse :test.asm)
 # The blob was inserted via update-index, so a staged "A" entry is expected;
 # what matters is that the worktree file matches the index (no modification).
@@ -147,7 +147,7 @@ fi
 # as a z/OS editor/tool would write it into the working-tree file.
 printf 'SECOND  TITLE ''NEW LINE ADDED BY TEST''\n' \
     | iconv -f ISO8859-1 -t IBM-037 | tr '\045' '\025' >> test.asm
-"$GIT_BIN" add test.asm
+"$GIT_BIN" add --renormalize test.asm
 "$GIT_BIN" cat-file blob :test.asm > "$TEST_ROOT/roundtrip.ascii"
 if [ ! -s "$TEST_ROOT/roundtrip.ascii" ]; then
     tap_result not_ok "cleaned blob is non-empty"
@@ -168,7 +168,7 @@ fi
 setup_repo IBM-1047 "$TEST_ROOT/sm1047"
 
 NEL1047=$(count_byte test.asm 15)
-"$GIT_BIN" add test.asm
+"$GIT_BIN" add --renormalize test.asm
 NEW_BLOB_1047=$("$GIT_BIN" rev-parse :test.asm)
 if [ "$NEL1047" = "2" ] && [ "$NEW_BLOB_1047" = "$BLOB" ]; then
     tap_result ok "IBM-1047 behavior unchanged (NEL, round trip)"
@@ -200,7 +200,7 @@ else
         "bytes: $NEL_WT (want c125c215)"
 fi
 
-"$GIT_BIN" add test.asm
+"$GIT_BIN" add --renormalize test.asm
 NEW_BLOB_NEL=$("$GIT_BIN" rev-parse :test.asm)
 if [ "$NEW_BLOB_NEL" = "$BLOB" ]; then
     tap_result ok "LF and U+0085 round-trip to the identical blob (no silent merge)"
@@ -218,7 +218,7 @@ fi
 for alias in "IBM-037" "IBM037" "CP037"; do
     setup_repo "$alias//TRANSLIT" "$TEST_ROOT/sm037tt"
     NEL_TT=$(count_byte test.asm 15)
-    "$GIT_BIN" add test.asm
+    "$GIT_BIN" add --renormalize test.asm
     NEW_BLOB_TT=$("$GIT_BIN" rev-parse :test.asm)
     if [ "$NEL_TT" != "2" ] || [ "$NEW_BLOB_TT" != "$BLOB" ]; then
         tap_result not_ok "//TRANSLIT aliases are recognized ($alias)" \
@@ -241,7 +241,7 @@ setup_repo IBM-037 "$TEST_ROOT/sm037rt"
 BLOB_RT=$("$GIT_BIN" hash-object -w "$TEST_ROOT/nel.ascii")
 "$GIT_BIN" update-index --add --cacheinfo 100644,"$BLOB_RT",test.asm
 "$GIT_BIN" checkout -q -- test.asm
-if "$GIT_BIN" add test.asm 2>"$TEST_ROOT/rt.err"; then
+if "$GIT_BIN" add --renormalize test.asm 2>"$TEST_ROOT/rt.err"; then
     NEW_BLOB_RT=$("$GIT_BIN" rev-parse :test.asm)
     if [ "$NEW_BLOB_RT" = "$BLOB_RT" ]; then
         tap_result ok "checkRoundtripEncoding=IBM-037 accepts LF/NEL content"
@@ -273,7 +273,7 @@ sleep 1; touch test.asm
 if [ "$LEGACY_025" != "2" ]; then
     tap_result not_ok "legacy 0x25-line-ending file triggers a warning on add" \
         "legacy reproduction failed: 0x25=$LEGACY_025 (want 2)"
-elif "$GIT_BIN" add test.asm 2>"$TEST_ROOT/legacy.err" && \
+elif "$GIT_BIN" add --renormalize test.asm 2>"$TEST_ROOT/legacy.err" && \
    grep -q "IBM-037 file contains 0x25" "$TEST_ROOT/legacy.err"; then
     tap_result ok "legacy 0x25-line-ending file triggers a warning on add"
 else
@@ -291,7 +291,7 @@ fi
 "$GIT_BIN" checkout -q -- test.asm
 NEL_REFRESH=$(count_byte test.asm 15)
 sleep 1; touch test.asm
-if "$GIT_BIN" add test.asm 2>"$TEST_ROOT/refresh.err" && \
+if "$GIT_BIN" add --renormalize test.asm 2>"$TEST_ROOT/refresh.err" && \
    [ "$NEL_REFRESH" = "2" ] && \
    ! grep -q "contains 0x25" "$TEST_ROOT/refresh.err" && \
    [ "$("$GIT_BIN" rev-parse :test.asm)" = "$BLOB" ]; then

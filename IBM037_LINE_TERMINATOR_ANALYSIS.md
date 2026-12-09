@@ -305,13 +305,29 @@ Working trees checked out by git versions **before** this fix contain LF as
 `0x25` (iconv's raw IBM-037 output). Those bytes are indistinguishable from
 a genuine NEL character, so after upgrading, reading such a file converts
 its line endings to `U+0085` and the file shows up as modified. git now
-prints a warning when it encounters `0x25` bytes in an IBM-037 file;
-the remedy is to refresh the working tree (repository blobs are unaffected):
+prints a warning when it encounters `0x25` bytes in an IBM-037 file.
 
-```bash
-git checkout -- <files>   # or re-clone
-```
+Recovery (repository blobs are unaffected — only the working tree and
+possibly a staged index entry are):
+
+- **Ordinary files, nothing staged yet**: restore both the index entry and
+  the working-tree file from a known-clean state:
+  ```bash
+  git checkout HEAD -- <file>
+  ```
+  Note that `git checkout -- <file>` (without `HEAD`) is **not** sufficient
+  once `git add` has run: the staged index entry already holds the converted
+  `U+0085` content, and checking out from it would re-create the legacy
+  byte layout.
+- **Unresolved conflict files tracked by rerere**: recreate the conflict so
+  rerere parses the markers on properly split lines:
+  ```bash
+  git checkout -m -- <file>
+  ```
+  Otherwise the collapsed line structure can hide conflict markers and
+  rerere may record the unresolved file as a resolution (rerere warns in
+  this situation as well).
 
 A data migration is not possible because the two byte meanings cannot be
-told apart; the warning plus the documented refresh procedure is the
+told apart; the warnings plus the documented recovery procedure are the
 compatibility gate.
