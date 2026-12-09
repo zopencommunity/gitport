@@ -329,5 +329,18 @@ possibly a staged index entry are):
   this situation as well).
 
 A data migration is not possible because the two byte meanings cannot be
-told apart; the warnings plus the documented recovery procedure are the
-compatibility gate.
+told apart, so git **rejects ambiguous input on the staging paths**: `git add`
+and `git add --renormalize` of an IBM-037 file containing `0x25` fail with
+`fatal: ... ambiguous between a legacy (pre-NEL-fix) line ending and a
+genuine NEL character ...`. Read-only paths (`git status`, `git diff`) only
+warn, so the situation stays visible without blocking inspection.
+
+Repositories that genuinely use NEL characters in IBM-037 files can opt in
+explicitly:
+
+```bash
+git config core.ibm037allow025 true   # accept 0x25 as NEL (with a warning)
+```
+
+rerere likewise refuses to process an ambiguous conflicted file (error
+instead of a possible bogus resolution recording); the same config opts in.

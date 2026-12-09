@@ -1,5 +1,5 @@
 diff --git a/environment.c b/environment.c
-index 76ee65e..6c5f346 100644
+index 00a85c2..b9fc097 100644
 --- a/environment.c
 +++ b/environment.c
 @@ -27,6 +27,7 @@
@@ -10,7 +10,7 @@ index 76ee65e..6c5f346 100644
  #include "fmt-merge-msg.h"
  #include "commit.h"
  #include "strvec.h"
-@@ -46,6 +47,11 @@ int assume_unchanged;
+@@ -46,6 +47,12 @@ int assume_unchanged;
  char *git_commit_encoding;
  char *git_log_output_encoding;
  int fsync_object_files = -1;
@@ -18,11 +18,12 @@ index 76ee65e..6c5f346 100644
 +int ignore_file_tags = 0;
 +int iconv_translit = 0;
 +int utf8_ccsid = 1208;
++int ibm037_allow_025 = 0;
 +#endif
  int use_fsync = -1;
  enum fsync_method fsync_method = FSYNC_METHOD_DEFAULT;
  enum fsync_component fsync_components = FSYNC_COMPONENTS_DEFAULT;
-@@ -427,6 +433,25 @@ int git_default_core_config(const char *var, const char *value,
+@@ -427,6 +434,37 @@ int git_default_core_config(const char *var, const char *value,
  		return 0;
  	}
  
@@ -41,6 +42,18 @@ index 76ee65e..6c5f346 100644
 +
 +	if (!strcmp(var, "core.utf8ccsid")) {
 +		utf8_ccsid = git_config_ulong(var, value, ctx->kvi);
++		return 0;
++	}
++
++	if (!strcmp(var, "core.ibm037allow025")) {
++		/*
++		 * IBM-037 files containing 0x25 bytes are ambiguous: the
++		 * byte is either a legacy (pre-NEL-fix) line ending or a
++		 * genuine NEL character (U+0085). Staging such input is
++		 * rejected by default; this switch accepts it (with a
++		 * warning) for repositories that genuinely use NEL.
++		 */
++		ibm037_allow_025 = git_config_bool(var, value);
 +		return 0;
 +	}
 +#endif

@@ -1,5 +1,5 @@
 diff --git a/rerere.c b/rerere.c
-index 1c3745d..ab0b800 100644
+index 1c3745d..b42904d 100644
 --- a/rerere.c
 +++ b/rerere.c
 @@ -12,6 +12,8 @@
@@ -55,7 +55,7 @@ index 1c3745d..ab0b800 100644
  static void rerere_strbuf_putconflict(struct strbuf *buf, int ch, size_t size)
  {
  	strbuf_addchars(buf, ch, size);
-@@ -443,8 +482,130 @@ static int handle_file(struct index_state *istate,
+@@ -443,8 +482,146 @@ static int handle_file(struct index_state *istate,
  		       const char *path, unsigned char *hash, const char *output)
  {
  	int has_conflicts = 0;
@@ -151,8 +151,24 @@ index 1c3745d..ab0b800 100644
 +			 * Warn so the user refreshes the conflict (git checkout -m)
 +			 * rather than trusting a bogus rerere outcome.
 +			 */
-+			if (has_025)
-+				warning(_("'%s': IBM-037 file contains 0x25 byte(s), which are read as NEL characters; if this conflicted working tree predates the NEL line-terminator fix, recreate the conflict with 'git checkout -m -- <file>' before trusting rerere results"),
++			if (has_025 && !ibm037_allow_025) {
++				/*
++				 * The 0x25 byte is ambiguous (legacy line
++				 * ending vs genuine NEL). Reading it as NEL
++				 * collapses the line structure and can hide
++				 * conflict markers, which could make rerere
++				 * record an unresolved file as a resolution.
++				 * Refuse to process the file rather than risk
++				 * recording a bogus resolution; the user must
++				 * recreate the conflict (git checkout -m) or
++				 * opt in via core.ibm037allow025.
++				 */
++				strbuf_release(&raw);
++				free(conv_src);
++				return error(_("'%s': IBM-037 file contains 0x25 byte(s), which are ambiguous between a legacy (pre-NEL-fix) line ending and a genuine NEL character; recreate the conflict with 'git checkout -m -- <file>', or set core.ibm037allow025=true if the file genuinely contains NEL characters"),
++					     path);
++			} else if (has_025)
++				warning(_("'%s': IBM-037 file contains 0x25 byte(s), which are read as NEL characters; proceeding because core.ibm037allow025 is set"),
 +					path);
 +		}
 +#endif
@@ -187,7 +203,7 @@ index 1c3745d..ab0b800 100644
  
  	memset(&io, 0, sizeof(io));
  	io.io.getline = rerere_file_getline;
-@@ -452,19 +613,32 @@ static int handle_file(struct index_state *istate,
+@@ -452,19 +629,32 @@ static int handle_file(struct index_state *istate,
  	io.io.wrerror = 0;
  	if (!io.input)
  		return error_errno(_("could not open '%s'"), path);
@@ -220,7 +236,7 @@ index 1c3745d..ab0b800 100644
  	if (io.io.wrerror)
  		error(_("there were errors while writing '%s' (%s)"),
  		      path, strerror(io.io.wrerror));
-@@ -663,11 +837,79 @@ static int merge(struct index_state *istate, const struct rerere_id *id, const c
+@@ -663,11 +853,79 @@ static int merge(struct index_state *istate, const struct rerere_id *id, const c
  			      rerere_path(&buf, id, "postimage"));
  
  	/* Update "path" with the resolution */
@@ -300,7 +316,7 @@ index 1c3745d..ab0b800 100644
  	if (fclose(f))
  		return error_errno(_("writing '%s' failed"), path);
  
-@@ -730,7 +972,27 @@ static void do_rerere_one_path(struct index_state *istate,
+@@ -730,7 +988,27 @@ static void do_rerere_one_path(struct index_state *istate,
  	/* Has the user resolved it already? */
  	if (variant >= 0) {
  		if (!handle_file(istate, path, NULL, NULL)) {
@@ -328,7 +344,7 @@ index 1c3745d..ab0b800 100644
  			id->collection->status[variant] |= RR_HAS_POSTIMAGE;
  			fprintf_ln(stderr, _("Recorded resolution for '%s'."), path);
  			free_rerere_id(rr_item);
-@@ -911,37 +1173,6 @@ int repo_rerere(struct repository *r, int flags)
+@@ -911,37 +1189,6 @@ int repo_rerere(struct repository *r, int flags)
  	return status;
  }
  

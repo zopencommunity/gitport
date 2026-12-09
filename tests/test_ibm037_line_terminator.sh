@@ -36,7 +36,7 @@ mkdir -p "$TEST_ROOT"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 
 echo "TAP version 13"
-echo "1..11"
+echo "1..13"
 
 TEST_NUM=0
 FAIL_COUNT=0
@@ -200,14 +200,16 @@ else
         "bytes: $NEL_WT (want c125c215)"
 fi
 
-"$GIT_BIN" add --renormalize test.asm
-NEW_BLOB_NEL=$("$GIT_BIN" rev-parse :test.asm)
-if [ "$NEW_BLOB_NEL" = "$BLOB" ]; then
+# Staging genuine NEL content requires the core.ibm037allow025 opt-in.
+"$GIT_BIN" config core.ibm037allow025 true
+if "$GIT_BIN" add --renormalize test.asm 2>"$TEST_ROOT/nel.err" && \
+   [ "$("$GIT_BIN" rev-parse :test.asm)" = "$BLOB" ]; then
     tap_result ok "LF and U+0085 round-trip to the identical blob (no silent merge)"
 else
     tap_result not_ok "LF and U+0085 round-trip to the identical blob (no silent merge)" \
-        "blob: $NEW_BLOB_NEL vs $BLOB"
+        "blob: $("$GIT_BIN" rev-parse :test.asm) vs $BLOB, err: $(head -2 "$TEST_ROOT/nel.err")"
 fi
+"$GIT_BIN" config --unset core.ibm037allow025
 
 # ---------------------------------------------------------------------------
 # Test 8: //TRANSLIT alias of every supported spelling is recognized.
@@ -235,9 +237,11 @@ fi
 # Test 9: core.checkRoundtripEncoding=IBM-037 accepts files with LF and NEL.
 # The re-encoded copy naturally matches the swapped source representation;
 # no double swap must be applied (regression for the review finding).
+# Staging genuine NEL content requires the core.ibm037allow025 opt-in.
 # ---------------------------------------------------------------------------
 setup_repo IBM-037 "$TEST_ROOT/sm037rt"
 "$GIT_BIN" config core.checkRoundtripEncoding IBM-037
+"$GIT_BIN" config core.ibm037allow025 true
 BLOB_RT=$("$GIT_BIN" hash-object -w "$TEST_ROOT/nel.ascii")
 "$GIT_BIN" update-index --add --cacheinfo 100644,"$BLOB_RT",test.asm
 "$GIT_BIN" checkout -q -- test.asm
@@ -271,21 +275,38 @@ LEGACY_025=$(count_byte test.asm 25)
 printf '*.asm zos-working-tree-encoding=IBM-037\n' > .gitattributes
 sleep 1; touch test.asm
 if [ "$LEGACY_025" != "2" ]; then
-    tap_result not_ok "legacy 0x25-line-ending file triggers a warning on add" \
+    tap_result not_ok "legacy 0x25-line-ending file is rejected on add" \
         "legacy reproduction failed: 0x25=$LEGACY_025 (want 2)"
-elif "$GIT_BIN" add --renormalize test.asm 2>"$TEST_ROOT/legacy.err" && \
-   grep -q "IBM-037 file contains 0x25" "$TEST_ROOT/legacy.err"; then
-    tap_result ok "legacy 0x25-line-ending file triggers a warning on add"
+elif "$GIT_BIN" add --renormalize test.asm 2>"$TEST_ROOT/legacy.err"; then
+    tap_result not_ok "legacy 0x25-line-ending file is rejected on add" \
+        "git add unexpectedly succeeded"
+elif grep -q "ambiguous between a legacy" "$TEST_ROOT/legacy.err"; then
+    tap_result ok "legacy 0x25-line-ending file is rejected on add"
 else
-    tap_result not_ok "legacy 0x25-line-ending file triggers a warning on add" \
+    tap_result not_ok "legacy 0x25-line-ending file is rejected on add" \
         "$(head -2 "$TEST_ROOT/legacy.err")"
 fi
 
 # ---------------------------------------------------------------------------
-# Test 11: refreshing a legacy file with git checkout restores it.
-# The repository blob is untouched by the legacy working-tree issue, so a
-# fresh checkout writes the fixed 0x15 format and the file round-trips to
-# the identical blob with no warning.
+# Test 11: core.ibm037allow025=true accepts genuine-NEL content with a
+# warning (explicit format choice for repositories that really use NEL).
+# ---------------------------------------------------------------------------
+"$GIT_BIN" config core.ibm037allow025 true
+if "$GIT_BIN" add --renormalize test.asm 2>"$TEST_ROOT/allow.err" && \
+   grep -q "ambiguous between a legacy" "$TEST_ROOT/allow.err"; then
+    tap_result ok "core.ibm037allow025=true accepts 0x25 content with warning"
+else
+    tap_result not_ok "core.ibm037allow025=true accepts 0x25 content with warning" \
+        "$(head -2 "$TEST_ROOT/allow.err")"
+fi
+"$GIT_BIN" config --unset core.ibm037allow025
+
+# ---------------------------------------------------------------------------
+# Test 12: restoring a legacy file from a known-clean state works.
+# The repository blob is untouched by the legacy working-tree issue, so
+# resetting the index entry to the clean blob and checking out writes the
+# fixed 0x15 format, which round-trips to the identical blob with no
+# warning and no rejection.
 # ---------------------------------------------------------------------------
 "$GIT_BIN" update-index --add --cacheinfo 100644,"$BLOB",test.asm
 "$GIT_BIN" checkout -q -- test.asm
@@ -299,6 +320,50 @@ if "$GIT_BIN" add --renormalize test.asm 2>"$TEST_ROOT/refresh.err" && \
 else
     tap_result not_ok "git checkout refreshes legacy file (0x15, clean round trip)" \
         "NEL=$NEL_REFRESH (want 2), err: $(head -2 "$TEST_ROOT/refresh.err")"
+fi
+
+# ---------------------------------------------------------------------------
+# Test 13: rerere refuses to record ambiguous IBM-037 conflict files.
+# A conflicted legacy-format file (0x25 line endings) must make rerere
+# error out rather than risk recording unresolved text as a resolution.
+# ---------------------------------------------------------------------------
+setup_repo IBM-037 "$TEST_ROOT/sm037rr"
+"$GIT_BIN" config rerere.enabled true
+BLOB=$("$GIT_BIN" hash-object -w "$TEST_ROOT/src.ascii")
+# Stage two conflicting versions to create a real merge conflict
+printf 'UDIR    TITLE '\''CONFLICT BASE'\''\n' > "$TEST_ROOT/base.ascii"
+printf 'UDIR    TITLE '\''OURS'\''\n' > "$TEST_ROOT/ours.ascii"
+printf 'UDIR    TITLE '\''THEIRS'\''\n' > "$TEST_ROOT/theirs.ascii"
+BASE=$("$GIT_BIN" hash-object -w "$TEST_ROOT/base.ascii")
+OURS=$("$GIT_BIN" hash-object -w "$TEST_ROOT/ours.ascii")
+THEIRS=$("$GIT_BIN" hash-object -w "$TEST_ROOT/theirs.ascii")
+"$GIT_BIN" update-index --add --cacheinfo 100644,"$BASE",test.asm
+"$GIT_BIN" commit -qm base
+"$GIT_BIN" update-index --add --cacheinfo 100644,"$OURS",test.asm
+"$GIT_BIN" commit -qm ours
+"$GIT_BIN" checkout -f -q -b theirs HEAD~1
+"$GIT_BIN" update-index --add --cacheinfo 100644,"$THEIRS",test.asm
+"$GIT_BIN" commit -qm theirs
+"$GIT_BIN" checkout -f -q master 2>/dev/null || "$GIT_BIN" checkout -f -q main
+# Corrupt the conflicted result into legacy format after the merge stops
+if "$GIT_BIN" merge theirs >/dev/null 2>&1; then
+    tap_result not_ok "rerere rejects ambiguous IBM-037 conflict files" \
+        "merge unexpectedly succeeded without a conflict"
+else
+    # Rewrite the conflicted file in legacy 0x25 format (via IBM-1140 table)
+    printf '*.asm zos-working-tree-encoding=IBM-1140\n' > .gitattributes
+    "$GIT_BIN" checkout -m -q -- test.asm 2>/dev/null
+    printf '*.asm zos-working-tree-encoding=IBM-037\n' > .gitattributes
+    sleep 1; touch test.asm
+    if "$GIT_BIN" rerere 2>"$TEST_ROOT/rr.err" && \
+       [ ! -d ".git/rr-cache" ]; then
+        tap_result ok "rerere rejects ambiguous IBM-037 conflict files"
+    elif grep -q "ambiguous between a legacy" "$TEST_ROOT/rr.err"; then
+        tap_result ok "rerere rejects ambiguous IBM-037 conflict files"
+    else
+        tap_result not_ok "rerere rejects ambiguous IBM-037 conflict files" \
+            "$(head -2 "$TEST_ROOT/rr.err")"
+    fi
 fi
 
 # ---------------------------------------------------------------------------
