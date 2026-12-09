@@ -36,7 +36,7 @@ mkdir -p "$TEST_ROOT"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 
 echo "TAP version 13"
-echo "1..5"
+echo "1..8"
 
 TEST_NUM=0
 FAIL_COUNT=0
@@ -175,6 +175,60 @@ if [ "$NEL1047" = "2" ] && [ "$NEW_BLOB_1047" = "$BLOB" ]; then
 else
     tap_result not_ok "IBM-1047 behavior unchanged (NEL, round trip)" \
         "NEL=$NEL1047 (want 2), blob=$NEW_BLOB_1047 vs $BLOB"
+fi
+
+# ---------------------------------------------------------------------------
+# Test 6: LF and NEL (U+0085) stay distinguishable through a round trip.
+# A genuine NEL character (U+0085, UTF-8 0xc2 0x85) in the blob must NOT
+# silently turn into a line break: check out, verify the working-tree
+# bytes, re-add, and require the identical blob back.
+# ---------------------------------------------------------------------------
+# Blob content: "A" U+0085 "B" LF  (LF must become 0x15, U+0085 must
+# become 0x25 in the working tree -- the reversible 0x15 <-> 0x25 swap).
+printf 'A\302\205B\n' > "$TEST_ROOT/nel.ascii"
+setup_repo IBM-037 "$TEST_ROOT/sm037nel"
+BLOB=$("$GIT_BIN" hash-object -w "$TEST_ROOT/nel.ascii")
+"$GIT_BIN" update-index --add --cacheinfo 100644,"$BLOB",test.asm
+"$GIT_BIN" checkout -q -- test.asm
+
+# Expected working-tree bytes: A=C1, U+0085=25, B=C2, LF=15
+NEL_WT=$(od -An -tx1 test.asm | tr -s ' ' | tr -d ' \n')
+if [ "$NEL_WT" = "c125c215" ]; then
+    tap_result ok "IBM-037 checkout maps LF->0x15 and U+0085->0x25 (reversible swap)"
+else
+    tap_result not_ok "IBM-037 checkout maps LF->0x15 and U+0085->0x25 (reversible swap)" \
+        "bytes: $NEL_WT (want c125c215)"
+fi
+
+"$GIT_BIN" add test.asm
+NEW_BLOB_NEL=$("$GIT_BIN" rev-parse :test.asm)
+if [ "$NEW_BLOB_NEL" = "$BLOB" ]; then
+    tap_result ok "LF and U+0085 round-trip to the identical blob (no silent merge)"
+else
+    tap_result not_ok "LF and U+0085 round-trip to the identical blob (no silent merge)" \
+        "blob: $NEW_BLOB_NEL vs $BLOB"
+fi
+
+# ---------------------------------------------------------------------------
+# Test 8: //TRANSLIT alias of every supported spelling is recognized.
+# Note: bare "037" and "037//TRANSLIT" are not valid iconv names on z/OS
+# (iconv_open rejects the numeric spelling), so those cannot be exercised
+# end-to-end; is_ibm037() still matches them defensively.
+# ---------------------------------------------------------------------------
+for alias in "IBM-037" "IBM037" "CP037"; do
+    setup_repo "$alias//TRANSLIT" "$TEST_ROOT/sm037tt"
+    NEL_TT=$(count_byte test.asm 15)
+    "$GIT_BIN" add test.asm
+    NEW_BLOB_TT=$("$GIT_BIN" rev-parse :test.asm)
+    if [ "$NEL_TT" != "2" ] || [ "$NEW_BLOB_TT" != "$BLOB" ]; then
+        tap_result not_ok "//TRANSLIT aliases are recognized ($alias)" \
+            "$alias//TRANSLIT: NEL=$NEL_TT (want 2), blob=$NEW_BLOB_TT vs $BLOB"
+        FAILED_ALIAS=1
+        break
+    fi
+done
+if [ -z "$FAILED_ALIAS" ]; then
+    tap_result ok "//TRANSLIT aliases are recognized (IBM-037, IBM037, CP037)"
 fi
 
 # ---------------------------------------------------------------------------
