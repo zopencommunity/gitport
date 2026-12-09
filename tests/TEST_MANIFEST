@@ -50,6 +50,9 @@ test_filter_double_conversion_v2.sh
 test_filter_conversion_comprehensive.sh
 test_issue3_text_encoding_roundtrip.sh
 
+# IBM-037 line terminator (NEL vs 0x25) fix - IMS/DBB record truncation case
+test_ibm037_line_terminator.sh
+
 # Encoding failure and error handling tests
 test_checkout_encoding_failure.sh
 test_filter_fd_encoding.sh

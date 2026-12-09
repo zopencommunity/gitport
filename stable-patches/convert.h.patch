@@ -1,11 +1,29 @@
 diff --git a/convert.h b/convert.h
-index 0a6e408..266ca5a 100644
+index 0a6e408..e7f050f 100644
 --- a/convert.h
 +++ b/convert.h
-@@ -237,4 +237,10 @@ enum conv_attrs_classification {
+@@ -15,6 +15,13 @@ struct strbuf;
+ #define CONV_EOL_RENORMALIZE  (1<<2) /* Convert CRLF to LF */
+ #define CONV_EOL_KEEP_CRLF    (1<<3) /* Keep CRLF line endings as is */
+ #define CONV_WRITE_OBJECT     (1<<4) /* Content is written to the index */
++/*
++ * Input is canonical blob content (virtual merge normalization), not
++ * working-tree bytes: skip the IBM-037 legacy-0x25 ambiguity gate.
++ * Defined unconditionally because renormalize_buffer() passes it on
++ * all platforms.
++ */
++#define CONV_FROM_CANONICAL_BLOB (1<<5)
+ 
+ extern int global_conv_flags_eol;
+ 
+@@ -237,4 +244,14 @@ enum conv_attrs_classification {
  enum conv_attrs_classification classify_conv_attrs(
  	const struct conv_attrs *ca);
  
++#ifdef __MVS__
++int is_ibm037(const char *enc);
++#endif
++
 +#ifdef __MVS__
 +void tag_file_as_working_tree_encoding(struct index_state *istate, const char* path, int fd, int was_converted);
 +void tag_file_with_conv_attrs(const struct conv_attrs *ca, struct index_state *istate, const char *path, int fd, int was_converted);
