@@ -36,7 +36,7 @@ mkdir -p "$TEST_ROOT"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 
 echo "TAP version 13"
-echo "1..8"
+echo "1..11"
 
 TEST_NUM=0
 FAIL_COUNT=0
@@ -229,6 +229,76 @@ for alias in "IBM-037" "IBM037" "CP037"; do
 done
 if [ -z "$FAILED_ALIAS" ]; then
     tap_result ok "//TRANSLIT aliases are recognized (IBM-037, IBM037, CP037)"
+fi
+
+# ---------------------------------------------------------------------------
+# Test 9: core.checkRoundtripEncoding=IBM-037 accepts files with LF and NEL.
+# The re-encoded copy naturally matches the swapped source representation;
+# no double swap must be applied (regression for the review finding).
+# ---------------------------------------------------------------------------
+setup_repo IBM-037 "$TEST_ROOT/sm037rt"
+"$GIT_BIN" config core.checkRoundtripEncoding IBM-037
+BLOB_RT=$("$GIT_BIN" hash-object -w "$TEST_ROOT/nel.ascii")
+"$GIT_BIN" update-index --add --cacheinfo 100644,"$BLOB_RT",test.asm
+"$GIT_BIN" checkout -q -- test.asm
+if "$GIT_BIN" add test.asm 2>"$TEST_ROOT/rt.err"; then
+    NEW_BLOB_RT=$("$GIT_BIN" rev-parse :test.asm)
+    if [ "$NEW_BLOB_RT" = "$BLOB_RT" ]; then
+        tap_result ok "checkRoundtripEncoding=IBM-037 accepts LF/NEL content"
+    else
+        tap_result not_ok "checkRoundtripEncoding=IBM-037 accepts LF/NEL content" \
+            "blob: $NEW_BLOB_RT vs $BLOB_RT"
+    fi
+else
+    tap_result not_ok "checkRoundtripEncoding=IBM-037 accepts LF/NEL content" \
+        "git add failed: $(head -2 "$TEST_ROOT/rt.err")"
+fi
+
+# ---------------------------------------------------------------------------
+# Test 10: legacy pre-fix working tree (LF stored as 0x25) warns on add.
+# Pre-fix git wrote iconv's raw IBM-037 output, where LF is 0x25. Reproduce
+# that byte layout with the IBM-1140 attribute (same 037-family table, not
+# covered by the swap), then read the file back as IBM-037 like an
+# upgraded installation would. Such 0x25 bytes are indistinguishable from
+# genuine NEL characters, so the clean path converts them to U+0085 and
+# must warn the user instead of silently changing blob content.
+# ---------------------------------------------------------------------------
+setup_repo IBM-037 "$TEST_ROOT/sm037legacy"
+printf '*.asm zos-working-tree-encoding=IBM-1140\n' > .gitattributes
+rm -f test.asm
+"$GIT_BIN" checkout -q -- test.asm
+LEGACY_025=$(count_byte test.asm 25)
+printf '*.asm zos-working-tree-encoding=IBM-037\n' > .gitattributes
+sleep 1; touch test.asm
+if [ "$LEGACY_025" != "2" ]; then
+    tap_result not_ok "legacy 0x25-line-ending file triggers a warning on add" \
+        "legacy reproduction failed: 0x25=$LEGACY_025 (want 2)"
+elif "$GIT_BIN" add test.asm 2>"$TEST_ROOT/legacy.err" && \
+   grep -q "IBM-037 file contains 0x25" "$TEST_ROOT/legacy.err"; then
+    tap_result ok "legacy 0x25-line-ending file triggers a warning on add"
+else
+    tap_result not_ok "legacy 0x25-line-ending file triggers a warning on add" \
+        "$(head -2 "$TEST_ROOT/legacy.err")"
+fi
+
+# ---------------------------------------------------------------------------
+# Test 11: refreshing a legacy file with git checkout restores it.
+# The repository blob is untouched by the legacy working-tree issue, so a
+# fresh checkout writes the fixed 0x15 format and the file round-trips to
+# the identical blob with no warning.
+# ---------------------------------------------------------------------------
+"$GIT_BIN" update-index --add --cacheinfo 100644,"$BLOB",test.asm
+"$GIT_BIN" checkout -q -- test.asm
+NEL_REFRESH=$(count_byte test.asm 15)
+sleep 1; touch test.asm
+if "$GIT_BIN" add test.asm 2>"$TEST_ROOT/refresh.err" && \
+   [ "$NEL_REFRESH" = "2" ] && \
+   ! grep -q "contains 0x25" "$TEST_ROOT/refresh.err" && \
+   [ "$("$GIT_BIN" rev-parse :test.asm)" = "$BLOB" ]; then
+    tap_result ok "git checkout refreshes legacy file (0x15, clean round trip)"
+else
+    tap_result not_ok "git checkout refreshes legacy file (0x15, clean round trip)" \
+        "NEL=$NEL_REFRESH (want 2), err: $(head -2 "$TEST_ROOT/refresh.err")"
 fi
 
 # ---------------------------------------------------------------------------

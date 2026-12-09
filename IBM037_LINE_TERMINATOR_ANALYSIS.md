@@ -298,3 +298,20 @@ checked-out file) to confirm records split correctly.
 - IMS case impact: with this fix, `zos-working-tree-encoding=IBM-037` becomes
   usable as-is — no attribute change or renormalize needed on their side;
   existing clean UTF-8 blobs round-trip unchanged.
+
+### Upgrade note for existing IBM-037 working trees
+
+Working trees checked out by git versions **before** this fix contain LF as
+`0x25` (iconv's raw IBM-037 output). Those bytes are indistinguishable from
+a genuine NEL character, so after upgrading, reading such a file converts
+its line endings to `U+0085` and the file shows up as modified. git now
+prints a warning when it encounters `0x25` bytes in an IBM-037 file;
+the remedy is to refresh the working tree (repository blobs are unaffected):
+
+```bash
+git checkout -- <files>   # or re-clone
+```
+
+A data migration is not possible because the two byte meanings cannot be
+told apart; the warning plus the documented refresh procedure is the
+compatibility gate.

@@ -1,5 +1,5 @@
 diff --git a/convert.c b/convert.c
-index 0365068..ee80f23 100644
+index 0365068..6bff827 100644
 --- a/convert.c
 +++ b/convert.c
 @@ -6,6 +6,7 @@
@@ -159,7 +159,7 @@ index 0365068..ee80f23 100644
  		return 0;
  
  	/*
-@@ -411,8 +502,50 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
+@@ -411,8 +502,62 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
  		return 0;
  
  	trace_encoding("source", path, enc, src, src_len);
@@ -177,17 +177,29 @@ index 0365068..ee80f23 100644
 +	 * but iconv's IBM-037 table expects 0x25 for LF and 0x15 for
 +	 * U+0085. Swap 0x15 <-> 0x25 before converting so both line
 +	 * controls round-trip through the codepage conversion.
++	 *
++	 * Legacy working trees written by git versions before this fix
++	 * store LF as 0x25; those bytes are indistinguishable from a
++	 * genuine NEL character, so they convert to U+0085 and the file
++	 * shows up as modified. Warn so the user knows to refresh the
++	 * file (git checkout) rather than commit the changed content.
 +	 */
 +	if (is_ibm037(enc)) {
 +		size_t i;
++		int has_025 = 0;
 +		src_copy = xmalloc(src_len ? src_len : 1);
 +		memcpy(src_copy, src, src_len);
 +		for (i = 0; i < src_len; i++) {
 +			if ((unsigned char)src_copy[i] == 0x15)
 +				src_copy[i] = 0x25;
-+			else if ((unsigned char)src_copy[i] == 0x25)
++			else if ((unsigned char)src_copy[i] == 0x25) {
 +				src_copy[i] = 0x15;
++				has_025 = 1;
++			}
 +		}
++		if (has_025)
++			warning(_("'%s': IBM-037 file contains 0x25 byte(s), which are read as NEL characters; if this working tree predates the NEL line-terminator fix, refresh the file with 'git checkout -- <file>' (or re-clone) before committing"),
++				path);
 +		src = src_copy;
 +	}
 +#endif
@@ -210,7 +222,7 @@ index 0365068..ee80f23 100644
  	if (!dst) {
  		/*
  		 * We could add the blob "as-is" to Git. However, on checkout
-@@ -420,13 +553,30 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
+@@ -420,13 +565,30 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
  		 * would fail and we would leave the user with a messed-up
  		 * working tree. Let's try to avoid this by screaming loud.
  		 */
@@ -242,31 +254,22 @@ index 0365068..ee80f23 100644
  	}
  	trace_encoding("destination", path, default_encoding, dst, dst_len);
  
-@@ -461,6 +611,23 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
+@@ -461,6 +623,14 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
  		trace_encoding("reencoded source", path, enc,
  			       re_src, re_src_len);
  
-+#ifdef __MVS__
 +		/*
-+		 * IBM-037: src was swapped 0x15 <-> 0x25 before the
-+		 * conversion (see above); apply the same swap to the
-+		 * re-encoded copy so the comparison is meaningful.
++		 * Note for IBM-037: src_copy was swapped into iconv's
++		 * representation (LF=0x25, NEL=0x15) before the conversion,
++		 * and re-encoding the UTF-8 result back to IBM-037 naturally
++		 * reproduces that same representation, so no additional swap
++		 * is needed here.
 +		 */
-+		if (re_src && is_ibm037(enc)) {
-+			size_t i;
-+			for (i = 0; i < re_src_len; i++) {
-+				if ((unsigned char)re_src[i] == 0x15)
-+					re_src[i] = 0x25;
-+				else if ((unsigned char)re_src[i] == 0x25)
-+					re_src[i] = 0x15;
-+			}
-+		}
-+#endif
 +
  		if (!re_src || src_len != re_src_len ||
  		    memcmp(src, re_src, src_len)) {
  			const char* msg = _("encoding '%s' from %s to %s and "
-@@ -471,30 +638,85 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
+@@ -471,30 +641,85 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
  		free(re_src);
  	}
  
@@ -355,7 +358,7 @@ index 0365068..ee80f23 100644
  
  	strbuf_attach(buf, dst, dst_len, dst_len + 1);
  	return 1;
-@@ -581,7 +803,7 @@ static int crlf_to_git(struct index_state *istate,
+@@ -581,7 +806,7 @@ static int crlf_to_git(struct index_state *istate,
  	} else {
  		do {
  			unsigned char c = *src++;
@@ -364,7 +367,7 @@ index 0365068..ee80f23 100644
  				*dst++ = c;
  		} while (--len);
  	}
-@@ -608,14 +830,17 @@ static int crlf_to_worktree(const char *src, size_t len, struct strbuf *buf,
+@@ -608,14 +833,17 @@ static int crlf_to_worktree(const char *src, size_t len, struct strbuf *buf,
  
  	strbuf_grow(buf, len + stats.lonelf);
  	for (;;) {
@@ -384,7 +387,7 @@ index 0365068..ee80f23 100644
  		}
  		len -= nl + 1 - src;
  		src  = nl + 1;
-@@ -1259,13 +1484,10 @@ static const char *git_path_check_encoding(struct attr_check_item *check)
+@@ -1259,13 +1487,10 @@ static const char *git_path_check_encoding(struct attr_check_item *check)
  		die(_("true/false are no valid working-tree-encodings"));
  	}
  
@@ -399,7 +402,7 @@ index 0365068..ee80f23 100644
  static enum convert_crlf_action git_path_check_crlf(struct attr_check_item *check)
  {
  	const char *value = check->value;
-@@ -1318,20 +1540,43 @@ static int git_path_check_ident(struct attr_check_item *check)
+@@ -1318,20 +1543,43 @@ static int git_path_check_ident(struct attr_check_item *check)
  
  static struct attr_check *check;
  
@@ -443,7 +446,7 @@ index 0365068..ee80f23 100644
  	ccheck = check->items;
  	ca->crlf_action = git_path_check_crlf(ccheck + 4);
  	if (ca->crlf_action == CRLF_UNDEFINED)
-@@ -1350,9 +1595,35 @@ void convert_attrs(struct index_state *istate,
+@@ -1350,9 +1598,35 @@ void convert_attrs(struct index_state *istate,
  			ca->crlf_action = CRLF_TEXT_CRLF;
  	}
  	ca->working_tree_encoding = git_path_check_encoding(ccheck + 5);
@@ -479,7 +482,7 @@ index 0365068..ee80f23 100644
  	if (ca->crlf_action == CRLF_TEXT)
  		ca->crlf_action = text_eol_is_crlf() ? CRLF_TEXT_CRLF : CRLF_TEXT_INPUT;
  	if (ca->crlf_action == CRLF_UNDEFINED && auto_crlf == AUTO_CRLF_FALSE)
-@@ -1441,15 +1712,20 @@ int convert_to_git(struct index_state *istate,
+@@ -1441,15 +1715,20 @@ int convert_to_git(struct index_state *istate,
  	if (!ret && ca.drv && ca.drv->required)
  		die(_("%s: clean filter '%s' failed"), path, ca.drv->name);
  
@@ -505,7 +508,7 @@ index 0365068..ee80f23 100644
  	}
  
  	if (!(conv_flags & CONV_EOL_KEEP_CRLF)) {
-@@ -1474,7 +1750,10 @@ void convert_to_git_filter_fd(struct index_state *istate,
+@@ -1474,7 +1753,10 @@ void convert_to_git_filter_fd(struct index_state *istate,
  	if (!apply_filter(path, NULL, 0, fd, dst, ca.drv, CAP_CLEAN, NULL, NULL))
  		die(_("%s: clean filter '%s' failed"), path, ca.drv->name);
  
@@ -517,7 +520,7 @@ index 0365068..ee80f23 100644
  	crlf_to_git(istate, path, dst->buf, dst->len, dst, ca.crlf_action, conv_flags);
  	ident_to_git(dst->buf, dst->len, dst, ca.ident);
  }
-@@ -1489,7 +1768,7 @@ static int convert_to_working_tree_ca_internal(const struct conv_attrs *ca,
+@@ -1489,7 +1771,7 @@ static int convert_to_working_tree_ca_internal(const struct conv_attrs *ca,
  	int ret = 0, ret_filter = 0;
  
  	ret |= ident_to_worktree(src, len, dst, ca->ident);
@@ -526,7 +529,7 @@ index 0365068..ee80f23 100644
  		src = dst->buf;
  		len = dst->len;
  	}
-@@ -1500,16 +1779,19 @@ static int convert_to_working_tree_ca_internal(const struct conv_attrs *ca,
+@@ -1500,16 +1782,19 @@ static int convert_to_working_tree_ca_internal(const struct conv_attrs *ca,
  	 */
  	if ((ca->drv && (ca->drv->smudge || ca->drv->process)) || !normalizing) {
  		ret |= crlf_to_worktree(src, len, dst, ca->crlf_action);
@@ -549,7 +552,7 @@ index 0365068..ee80f23 100644
  	}
  
  	ret_filter = apply_filter(
-@@ -1548,7 +1830,7 @@ int renormalize_buffer(struct index_state *istate, const char *path,
+@@ -1548,7 +1833,7 @@ int renormalize_buffer(struct index_state *istate, const char *path,
  	convert_attrs(istate, &ca, path);
  	ret = convert_to_working_tree_ca_internal(&ca, path, src, len, dst, 1,
  						  NULL, NULL);
@@ -558,7 +561,7 @@ index 0365068..ee80f23 100644
  		src = dst->buf;
  		len = dst->len;
  	}
-@@ -2060,3 +2342,181 @@ enum conv_attrs_classification classify_conv_attrs(const struct conv_attrs *ca)
+@@ -2060,3 +2345,181 @@ enum conv_attrs_classification classify_conv_attrs(const struct conv_attrs *ca)
  
  	return CA_CLASS_STREAMABLE;
  }
