@@ -1,8 +1,21 @@
 diff --git a/convert.h b/convert.h
-index 0a6e408..37e3030 100644
+index 0a6e408..11b8b1e 100644
 --- a/convert.h
 +++ b/convert.h
-@@ -237,4 +237,14 @@ enum conv_attrs_classification {
+@@ -15,6 +15,12 @@ struct strbuf;
+ #define CONV_EOL_RENORMALIZE  (1<<2) /* Convert CRLF to LF */
+ #define CONV_EOL_KEEP_CRLF    (1<<3) /* Keep CRLF line endings as is */
+ #define CONV_WRITE_OBJECT     (1<<4) /* Content is written to the index */
++#ifdef __MVS__
++#define CONV_FROM_CANONICAL_BLOB (1<<5) /* Input is canonical blob content
++					 * (virtual merge normalization), not
++					 * working-tree bytes: skip the IBM-037
++					 * legacy-0x25 ambiguity gate */
++#endif
+ 
+ extern int global_conv_flags_eol;
+ 
+@@ -237,4 +243,14 @@ enum conv_attrs_classification {
  enum conv_attrs_classification classify_conv_attrs(
  	const struct conv_attrs *ca);
  

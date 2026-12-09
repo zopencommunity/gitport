@@ -36,7 +36,7 @@ mkdir -p "$TEST_ROOT"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 
 echo "TAP version 13"
-echo "1..13"
+echo "1..14"
 
 TEST_NUM=0
 FAIL_COUNT=0
@@ -355,15 +355,43 @@ else
     "$GIT_BIN" checkout -m -q -- test.asm 2>/dev/null
     printf '*.asm zos-working-tree-encoding=IBM-037\n' > .gitattributes
     sleep 1; touch test.asm
-    if "$GIT_BIN" rerere 2>"$TEST_ROOT/rr.err" && \
-       [ ! -d ".git/rr-cache" ]; then
-        tap_result ok "rerere rejects ambiguous IBM-037 conflict files"
-    elif grep -q "ambiguous between a legacy" "$TEST_ROOT/rr.err"; then
+    "$GIT_BIN" rerere 2>"$TEST_ROOT/rr.err"
+    if grep -q "ambiguous between a legacy" "$TEST_ROOT/rr.err" && \
+       [ -z "$(find .git/rr-cache -name 'postimage*' -print 2>/dev/null)" ]; then
         tap_result ok "rerere rejects ambiguous IBM-037 conflict files"
     else
         tap_result not_ok "rerere rejects ambiguous IBM-037 conflict files" \
-            "$(head -2 "$TEST_ROOT/rr.err")"
+            "$(head -2 "$TEST_ROOT/rr.err"); postimage: $(find .git/rr-cache -name 'postimage*' -print 2>/dev/null | head -1)"
     fi
+fi
+
+# ---------------------------------------------------------------------------
+# Test 14: -Xrenormalize merge of a canonical blob containing U+0085 must
+# not die at the ambiguity gate. renormalize_buffer() runs the virtual
+# smudge+clean over blob content; the 0x25 bytes there are genuine NEL
+# characters written by our own smudge, so the gate must not apply
+# (CONV_FROM_CANONICAL_BLOB).
+# ---------------------------------------------------------------------------
+setup_repo IBM-037 "$TEST_ROOT/sm037x"
+BLOB_X=$("$GIT_BIN" hash-object -w "$TEST_ROOT/nel.ascii")
+"$GIT_BIN" update-index --add --cacheinfo 100644,"$BLOB_X",test.asm
+"$GIT_BIN" commit -qm base
+"$GIT_BIN" checkout -f -q -b side HEAD
+printf 'UDIR    TITLE '\''SIDE CHANGE'\''\n' > "$TEST_ROOT/side.ascii"
+BLOB_S=$("$GIT_BIN" hash-object -w "$TEST_ROOT/side.ascii")
+"$GIT_BIN" update-index --add --cacheinfo 100644,"$BLOB_S",test.asm
+"$GIT_BIN" commit -qm side
+"$GIT_BIN" checkout -f -q master 2>/dev/null || "$GIT_BIN" checkout -f -q main
+if "$GIT_BIN" merge -X renormalize side >"$TEST_ROOT/merge.out" 2>"$TEST_ROOT/merge.err" && \
+   ! grep -q "fatal:.*ambiguous between a legacy" "$TEST_ROOT/merge.err"; then
+    # Read-path warnings are expected here: the merged working-tree file
+    # genuinely contains NEL characters (0x25), which the read paths flag.
+    # What must NOT happen is the staging gate dying on the merge's own
+    # virtual normalization.
+    tap_result ok "-Xrenormalize merge accepts canonical U+0085 blob"
+else
+    tap_result not_ok "-Xrenormalize merge accepts canonical U+0085 blob" \
+        "$(grep -m1 fatal "$TEST_ROOT/merge.err" || head -2 "$TEST_ROOT/merge.err")"
 fi
 
 # ---------------------------------------------------------------------------

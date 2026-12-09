@@ -1,5 +1,5 @@
 diff --git a/convert.c b/convert.c
-index 0365068..c1d9a8b 100644
+index 0365068..54bec07 100644
 --- a/convert.c
 +++ b/convert.c
 @@ -6,6 +6,7 @@
@@ -159,7 +159,7 @@ index 0365068..c1d9a8b 100644
  		return 0;
  
  	/*
-@@ -411,8 +502,85 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
+@@ -411,8 +502,92 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
  		return 0;
  
  	trace_encoding("source", path, enc, src, src_len);
@@ -211,13 +211,20 @@ index 0365068..c1d9a8b 100644
 +			const char *msg = _("'%s': IBM-037 file contains 0x25 byte(s), which are read as NEL characters; this is ambiguous between a legacy (pre-NEL-fix) line ending and a genuine NEL character. Restore the index entry and working-tree file from a known-clean state (e.g. 'git checkout HEAD -- <file>') before committing, or set core.ibm037allow025=true if the file genuinely contains NEL characters");
 +			if (ibm037_allow_025)
 +				warning(msg, path);
-+			else if (die_on_error ||
-+				 (conv_flags & CONV_EOL_RENORMALIZE))
++			else if (!(conv_flags & CONV_FROM_CANONICAL_BLOB) &&
++				 (die_on_error ||
++				  (conv_flags & CONV_EOL_RENORMALIZE)))
 +				/*
 +				 * Staging paths: git add (CONV_WRITE_OBJECT)
 +				 * and git add --renormalize
 +				 * (CONV_EOL_RENORMALIZE, which does not carry
 +				 * CONV_WRITE_OBJECT). Reject outright.
++				 *
++				 * Virtual merge normalization
++				 * (renormalize_buffer, CONV_FROM_CANONICAL_BLOB)
++				 * is exempt: its input is blob content that was
++				 * smudged by us, so 0x25 there is a genuine NEL
++				 * character, not a legacy line ending.
 +				 */
 +				die(msg, path);
 +			else
@@ -245,7 +252,7 @@ index 0365068..c1d9a8b 100644
  	if (!dst) {
  		/*
  		 * We could add the blob "as-is" to Git. However, on checkout
-@@ -420,13 +588,30 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
+@@ -420,13 +595,30 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
  		 * would fail and we would leave the user with a messed-up
  		 * working tree. Let's try to avoid this by screaming loud.
  		 */
@@ -277,7 +284,7 @@ index 0365068..c1d9a8b 100644
  	}
  	trace_encoding("destination", path, default_encoding, dst, dst_len);
  
-@@ -461,6 +646,14 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
+@@ -461,6 +653,14 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
  		trace_encoding("reencoded source", path, enc,
  			       re_src, re_src_len);
  
@@ -292,7 +299,7 @@ index 0365068..c1d9a8b 100644
  		if (!re_src || src_len != re_src_len ||
  		    memcmp(src, re_src, src_len)) {
  			const char* msg = _("encoding '%s' from %s to %s and "
-@@ -471,31 +664,86 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
+@@ -471,31 +671,86 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
  		free(re_src);
  	}
  
@@ -382,7 +389,7 @@ index 0365068..c1d9a8b 100644
  	strbuf_attach(buf, dst, dst_len, dst_len + 1);
  	return 1;
  }
-@@ -581,7 +829,7 @@ static int crlf_to_git(struct index_state *istate,
+@@ -581,7 +836,7 @@ static int crlf_to_git(struct index_state *istate,
  	} else {
  		do {
  			unsigned char c = *src++;
@@ -391,7 +398,7 @@ index 0365068..c1d9a8b 100644
  				*dst++ = c;
  		} while (--len);
  	}
-@@ -608,14 +856,17 @@ static int crlf_to_worktree(const char *src, size_t len, struct strbuf *buf,
+@@ -608,14 +863,17 @@ static int crlf_to_worktree(const char *src, size_t len, struct strbuf *buf,
  
  	strbuf_grow(buf, len + stats.lonelf);
  	for (;;) {
@@ -411,7 +418,7 @@ index 0365068..c1d9a8b 100644
  		}
  		len -= nl + 1 - src;
  		src  = nl + 1;
-@@ -1259,13 +1510,10 @@ static const char *git_path_check_encoding(struct attr_check_item *check)
+@@ -1259,13 +1517,10 @@ static const char *git_path_check_encoding(struct attr_check_item *check)
  		die(_("true/false are no valid working-tree-encodings"));
  	}
  
@@ -426,7 +433,7 @@ index 0365068..c1d9a8b 100644
  static enum convert_crlf_action git_path_check_crlf(struct attr_check_item *check)
  {
  	const char *value = check->value;
-@@ -1318,20 +1566,43 @@ static int git_path_check_ident(struct attr_check_item *check)
+@@ -1318,20 +1573,43 @@ static int git_path_check_ident(struct attr_check_item *check)
  
  static struct attr_check *check;
  
@@ -470,7 +477,7 @@ index 0365068..c1d9a8b 100644
  	ccheck = check->items;
  	ca->crlf_action = git_path_check_crlf(ccheck + 4);
  	if (ca->crlf_action == CRLF_UNDEFINED)
-@@ -1350,9 +1621,35 @@ void convert_attrs(struct index_state *istate,
+@@ -1350,9 +1628,35 @@ void convert_attrs(struct index_state *istate,
  			ca->crlf_action = CRLF_TEXT_CRLF;
  	}
  	ca->working_tree_encoding = git_path_check_encoding(ccheck + 5);
@@ -506,7 +513,7 @@ index 0365068..c1d9a8b 100644
  	if (ca->crlf_action == CRLF_TEXT)
  		ca->crlf_action = text_eol_is_crlf() ? CRLF_TEXT_CRLF : CRLF_TEXT_INPUT;
  	if (ca->crlf_action == CRLF_UNDEFINED && auto_crlf == AUTO_CRLF_FALSE)
-@@ -1441,15 +1738,20 @@ int convert_to_git(struct index_state *istate,
+@@ -1441,15 +1745,20 @@ int convert_to_git(struct index_state *istate,
  	if (!ret && ca.drv && ca.drv->required)
  		die(_("%s: clean filter '%s' failed"), path, ca.drv->name);
  
@@ -532,7 +539,7 @@ index 0365068..c1d9a8b 100644
  	}
  
  	if (!(conv_flags & CONV_EOL_KEEP_CRLF)) {
-@@ -1474,7 +1776,10 @@ void convert_to_git_filter_fd(struct index_state *istate,
+@@ -1474,7 +1783,10 @@ void convert_to_git_filter_fd(struct index_state *istate,
  	if (!apply_filter(path, NULL, 0, fd, dst, ca.drv, CAP_CLEAN, NULL, NULL))
  		die(_("%s: clean filter '%s' failed"), path, ca.drv->name);
  
@@ -544,7 +551,7 @@ index 0365068..c1d9a8b 100644
  	crlf_to_git(istate, path, dst->buf, dst->len, dst, ca.crlf_action, conv_flags);
  	ident_to_git(dst->buf, dst->len, dst, ca.ident);
  }
-@@ -1489,7 +1794,7 @@ static int convert_to_working_tree_ca_internal(const struct conv_attrs *ca,
+@@ -1489,7 +1801,7 @@ static int convert_to_working_tree_ca_internal(const struct conv_attrs *ca,
  	int ret = 0, ret_filter = 0;
  
  	ret |= ident_to_worktree(src, len, dst, ca->ident);
@@ -553,7 +560,7 @@ index 0365068..c1d9a8b 100644
  		src = dst->buf;
  		len = dst->len;
  	}
-@@ -1500,16 +1805,19 @@ static int convert_to_working_tree_ca_internal(const struct conv_attrs *ca,
+@@ -1500,16 +1812,19 @@ static int convert_to_working_tree_ca_internal(const struct conv_attrs *ca,
  	 */
  	if ((ca->drv && (ca->drv->smudge || ca->drv->process)) || !normalizing) {
  		ret |= crlf_to_worktree(src, len, dst, ca->crlf_action);
@@ -576,7 +583,7 @@ index 0365068..c1d9a8b 100644
  	}
  
  	ret_filter = apply_filter(
-@@ -1548,7 +1856,7 @@ int renormalize_buffer(struct index_state *istate, const char *path,
+@@ -1548,11 +1863,12 @@ int renormalize_buffer(struct index_state *istate, const char *path,
  	convert_attrs(istate, &ca, path);
  	ret = convert_to_working_tree_ca_internal(&ca, path, src, len, dst, 1,
  						  NULL, NULL);
@@ -585,7 +592,13 @@ index 0365068..c1d9a8b 100644
  		src = dst->buf;
  		len = dst->len;
  	}
-@@ -2060,3 +2368,181 @@ enum conv_attrs_classification classify_conv_attrs(const struct conv_attrs *ca)
+-	return ret | convert_to_git(istate, path, src, len, dst, CONV_EOL_RENORMALIZE);
++	return ret | convert_to_git(istate, path, src, len, dst,
++				   CONV_EOL_RENORMALIZE | CONV_FROM_CANONICAL_BLOB);
+ }
+ 
+ /*****************************************************************
+@@ -2060,3 +2376,181 @@ enum conv_attrs_classification classify_conv_attrs(const struct conv_attrs *ca)
  
  	return CA_CLASS_STREAMABLE;
  }
