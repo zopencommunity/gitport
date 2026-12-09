@@ -1,5 +1,5 @@
 diff --git a/convert.c b/convert.c
-index 0365068..7b070a7 100644
+index 0365068..8123905 100644
 --- a/convert.c
 +++ b/convert.c
 @@ -6,6 +6,7 @@
@@ -83,9 +83,31 @@ index 0365068..7b070a7 100644
  /*
   * The same heuristics as diff.c::mmfile_is_binary()
   * We treat files with bare CR as binary
-@@ -385,17 +421,32 @@ static int check_roundtrip(const char *enc_name)
+@@ -384,18 +420,54 @@ static int check_roundtrip(const char *enc_name)
+ 
  static const char *default_encoding = "UTF-8";
  
++/*
++ * IBM-037 line-terminator compatibility (z/OS).
++ *
++ * iconv's IBM-037 table maps LF <-> 0x25, but z/OS USS tooling (and this
++ * port, via is_ebcdic_newline) treats 0x15 (NEL) as the EBCDIC line
++ * separator -- which is what IBM-1047's iconv table produces. Working-tree
++ * files converted to IBM-037 with 0x25 line endings are not recognized as
++ * line-oriented text by USS tools (DBB, Java, wc, record I/O), causing
++ * record truncation errors downstream.
++ *
++ * Fix: translate newlines around the iconv conversion for IBM-037 so the
++ * working tree always uses 0x15 (NEL), consistent with IBM-1047 behavior.
++ */
++#ifdef __MVS__
++int is_ibm037(const char *enc)
++{
++	return enc && (!strcasecmp(enc, "IBM-037") || !strcasecmp(enc, "IBM037") ||
++		       !strcasecmp(enc, "CP037") || !strcmp(enc, "037") ||
++		       !strcasecmp(enc, "IBM-037//TRANSLIT"));
++}
++#endif
  static int encode_to_git(const char *path, const char *src, size_t src_len,
 -			 struct strbuf *buf, const char *enc, int conv_flags)
 +			 struct strbuf *buf, const char *enc,
@@ -94,10 +116,10 @@ index 0365068..7b070a7 100644
  	char *dst;
  	size_t dst_len;
  	int die_on_error = conv_flags & CONV_WRITE_OBJECT;
- 
 +#ifdef __MVS__
 +	static int call_count = 0;
 +	call_count++;
++	char *src_copy = NULL;
 +#endif
 +
 +	/*
@@ -108,7 +130,7 @@ index 0365068..7b070a7 100644
 +	if (attr_action == CRLF_BINARY && !enc) {
 +		return 0;
 +	}
-+
+ 
  	/*
  	 * No encoding is specified or there is nothing to encode.
  	 * Tell the caller that the content was not modified.
@@ -118,7 +140,7 @@ index 0365068..7b070a7 100644
  		return 0;
  
  	/*
-@@ -411,8 +462,28 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
+@@ -411,8 +483,46 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
  		return 0;
  
  	trace_encoding("source", path, enc, src, src_len);
@@ -128,6 +150,24 @@ index 0365068..7b070a7 100644
 +	if (utf8_ccsid == 819 && strcasecmp("ISO8859-1", enc) == 0)
 +		return 0;
 +	#endif
++
++#ifdef __MVS__
++	/*
++	 * IBM-037: the working tree uses 0x15 (NEL) line separators (see
++	 * is_ibm037 comment above), but iconv's IBM-037 table expects 0x25
++	 * for LF. Normalize 0x15 -> 0x25 before converting so newlines
++	 * round-trip through the codepage conversion.
++	 */
++	if (is_ibm037(enc)) {
++		size_t i;
++		src_copy = xmalloc(src_len ? src_len : 1);
++		memcpy(src_copy, src, src_len);
++		for (i = 0; i < src_len; i++)
++			if ((unsigned char)src_copy[i] == 0x15)
++				src_copy[i] = 0x25;
++		src = src_copy;
++	}
++#endif
 +
  	dst = reencode_string_len(src, src_len, default_encoding, enc,
  				  &dst_len);
@@ -147,7 +187,7 @@ index 0365068..7b070a7 100644
  	if (!dst) {
  		/*
  		 * We could add the blob "as-is" to Git. However, on checkout
-@@ -420,13 +491,30 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
+@@ -420,13 +530,30 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
  		 * would fail and we would leave the user with a messed-up
  		 * working tree. Let's try to avoid this by screaming loud.
  		 */
@@ -179,7 +219,16 @@ index 0365068..7b070a7 100644
  	}
  	trace_encoding("destination", path, default_encoding, dst, dst_len);
  
-@@ -476,24 +564,55 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
+@@ -471,31 +598,81 @@ static int encode_to_git(const char *path, const char *src, size_t src_len,
+ 		free(re_src);
+ 	}
+ 
++#ifdef __MVS__
++	free(src_copy);
++#endif
++
+ 	strbuf_attach(buf, dst, dst_len, dst_len + 1);
+ 	return 1;
  }
  
  static int encode_to_worktree(const char *path, const char *src, size_t src_len,
@@ -199,14 +248,14 @@ index 0365068..7b070a7 100644
  	 */
 -	if (!enc || (src && !src_len))
 +	if (!enc || same_encoding(enc, default_encoding) || (src && !src_len))
-+		return 0;
-+
+ 		return 0;
+ 
 +	#ifdef __MVS__
 +	/* If UTF CCSID == 819 (ISO8859-1), do not convert ISO8859-1 tagged files */
 +	if (utf8_ccsid == 819 && strcasecmp("ISO8859-1", enc) == 0)
- 		return 0;
++		return 0;
 +	#endif
- 
++
  	dst = reencode_string_len(src, src_len, enc, default_encoding,
  				  &dst_len);
 +#ifdef __MVS__
@@ -237,8 +286,25 @@ index 0365068..7b070a7 100644
 +		return -1;
  	}
  
++#ifdef __MVS__
++	/*
++	 * IBM-037: iconv maps LF to 0x25, but USS tooling expects 0x15 (NEL).
++	 * Translate line endings so IBM-037 working-tree files behave like
++	 * IBM-1047 files. (In the 037 table 0x25 is LF and 0x15 is NEL; neither
++	 * collides with a printable character, so the swap is safe.)
++	 */
++	if (is_ibm037(enc)) {
++		size_t i;
++		for (i = 0; i < dst_len; i++)
++			if ((unsigned char)dst[i] == 0x25)
++				dst[i] = 0x15;
++	}
++#endif
++
  	strbuf_attach(buf, dst, dst_len, dst_len + 1);
-@@ -581,7 +700,7 @@ static int crlf_to_git(struct index_state *istate,
+ 	return 1;
+ }
+@@ -581,7 +758,7 @@ static int crlf_to_git(struct index_state *istate,
  	} else {
  		do {
  			unsigned char c = *src++;
@@ -247,7 +313,7 @@ index 0365068..7b070a7 100644
  				*dst++ = c;
  		} while (--len);
  	}
-@@ -608,14 +727,17 @@ static int crlf_to_worktree(const char *src, size_t len, struct strbuf *buf,
+@@ -608,14 +785,17 @@ static int crlf_to_worktree(const char *src, size_t len, struct strbuf *buf,
  
  	strbuf_grow(buf, len + stats.lonelf);
  	for (;;) {
@@ -267,7 +333,7 @@ index 0365068..7b070a7 100644
  		}
  		len -= nl + 1 - src;
  		src  = nl + 1;
-@@ -1259,13 +1381,10 @@ static const char *git_path_check_encoding(struct attr_check_item *check)
+@@ -1259,13 +1439,10 @@ static const char *git_path_check_encoding(struct attr_check_item *check)
  		die(_("true/false are no valid working-tree-encodings"));
  	}
  
@@ -282,7 +348,7 @@ index 0365068..7b070a7 100644
  static enum convert_crlf_action git_path_check_crlf(struct attr_check_item *check)
  {
  	const char *value = check->value;
-@@ -1318,20 +1437,43 @@ static int git_path_check_ident(struct attr_check_item *check)
+@@ -1318,20 +1495,43 @@ static int git_path_check_ident(struct attr_check_item *check)
  
  static struct attr_check *check;
  
@@ -326,7 +392,7 @@ index 0365068..7b070a7 100644
  	ccheck = check->items;
  	ca->crlf_action = git_path_check_crlf(ccheck + 4);
  	if (ca->crlf_action == CRLF_UNDEFINED)
-@@ -1350,9 +1492,35 @@ void convert_attrs(struct index_state *istate,
+@@ -1350,9 +1550,35 @@ void convert_attrs(struct index_state *istate,
  			ca->crlf_action = CRLF_TEXT_CRLF;
  	}
  	ca->working_tree_encoding = git_path_check_encoding(ccheck + 5);
@@ -362,7 +428,7 @@ index 0365068..7b070a7 100644
  	if (ca->crlf_action == CRLF_TEXT)
  		ca->crlf_action = text_eol_is_crlf() ? CRLF_TEXT_CRLF : CRLF_TEXT_INPUT;
  	if (ca->crlf_action == CRLF_UNDEFINED && auto_crlf == AUTO_CRLF_FALSE)
-@@ -1441,15 +1609,20 @@ int convert_to_git(struct index_state *istate,
+@@ -1441,15 +1667,20 @@ int convert_to_git(struct index_state *istate,
  	if (!ret && ca.drv && ca.drv->required)
  		die(_("%s: clean filter '%s' failed"), path, ca.drv->name);
  
@@ -388,7 +454,7 @@ index 0365068..7b070a7 100644
  	}
  
  	if (!(conv_flags & CONV_EOL_KEEP_CRLF)) {
-@@ -1474,7 +1647,10 @@ void convert_to_git_filter_fd(struct index_state *istate,
+@@ -1474,7 +1705,10 @@ void convert_to_git_filter_fd(struct index_state *istate,
  	if (!apply_filter(path, NULL, 0, fd, dst, ca.drv, CAP_CLEAN, NULL, NULL))
  		die(_("%s: clean filter '%s' failed"), path, ca.drv->name);
  
@@ -400,7 +466,7 @@ index 0365068..7b070a7 100644
  	crlf_to_git(istate, path, dst->buf, dst->len, dst, ca.crlf_action, conv_flags);
  	ident_to_git(dst->buf, dst->len, dst, ca.ident);
  }
-@@ -1489,7 +1665,7 @@ static int convert_to_working_tree_ca_internal(const struct conv_attrs *ca,
+@@ -1489,7 +1723,7 @@ static int convert_to_working_tree_ca_internal(const struct conv_attrs *ca,
  	int ret = 0, ret_filter = 0;
  
  	ret |= ident_to_worktree(src, len, dst, ca->ident);
@@ -409,7 +475,7 @@ index 0365068..7b070a7 100644
  		src = dst->buf;
  		len = dst->len;
  	}
-@@ -1500,16 +1676,19 @@ static int convert_to_working_tree_ca_internal(const struct conv_attrs *ca,
+@@ -1500,16 +1734,19 @@ static int convert_to_working_tree_ca_internal(const struct conv_attrs *ca,
  	 */
  	if ((ca->drv && (ca->drv->smudge || ca->drv->process)) || !normalizing) {
  		ret |= crlf_to_worktree(src, len, dst, ca->crlf_action);
@@ -432,7 +498,7 @@ index 0365068..7b070a7 100644
  	}
  
  	ret_filter = apply_filter(
-@@ -1548,7 +1727,7 @@ int renormalize_buffer(struct index_state *istate, const char *path,
+@@ -1548,7 +1785,7 @@ int renormalize_buffer(struct index_state *istate, const char *path,
  	convert_attrs(istate, &ca, path);
  	ret = convert_to_working_tree_ca_internal(&ca, path, src, len, dst, 1,
  						  NULL, NULL);
@@ -441,7 +507,7 @@ index 0365068..7b070a7 100644
  		src = dst->buf;
  		len = dst->len;
  	}
-@@ -2060,3 +2239,181 @@ enum conv_attrs_classification classify_conv_attrs(const struct conv_attrs *ca)
+@@ -2060,3 +2297,181 @@ enum conv_attrs_classification classify_conv_attrs(const struct conv_attrs *ca)
  
  	return CA_CLASS_STREAMABLE;
  }
