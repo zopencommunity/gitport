@@ -52,6 +52,50 @@ To find out all of the supported encodings by git, run `iconv -l`.
 
 When adding files, you need to make sure that the z/OS file tag matches the working-tree-encoding. Otherwise, you may encounter an error.
 
+### Attribute interaction: `binary`, `-text` and `zos-working-tree-encoding`
+
+Each attribute is evaluated independently, exactly as in upstream git.
+In particular, **`-text` only disables end-of-line conversion** — it does
+**not** suppress `zos-working-tree-encoding` (the same way a `filter=`
+would still apply to a `-text` file in upstream git).
+
+| attributes on a path | EOL conversion | encoding conversion | diff / merge |
+|---|---|---|---|
+| `binary` | no | **no** (suppressed) | **no** (unset by the macro) |
+| `-text`, no encoding rule matches | no | no | yes |
+| `-text` + an encoding rule matches (e.g. a `*` wildcard) | no | **yes** — the wildcard still applies | yes |
+| `-text -zos-working-tree-encoding` | no | **no** — explicit negation overrides the wildcard | yes |
+
+Notes:
+
+- "No encoding rule matches" means no `zos-working-tree-encoding`
+  resolves for the path from **any** `.gitattributes` source —
+  per-repo, `.git/info/attributes`, global, or system. With the common
+  blanket rule `* zos-working-tree-encoding=IBM-1047` in effect, an
+  additional `*.dat -text` line does **not** stop the wildcard from
+  applying to `*.dat`; you must also negate the encoding explicitly
+  (see the last row / example below).
+- `binary` is a macro that expands to `-diff -merge -text`: it disables
+  the encoding conversion as well, but you lose `git diff` and
+  `git merge` on those files.
+- The `-text` + encoding combination is intentional: it is for
+  mixed-codepage files that must not get end-of-line normalization but
+  should still be stored as UTF-8 in the repository so that `git diff`
+  and `git merge` show readable text.
+- To keep a path completely untouched (byte-for-byte) while retaining
+  diff and merge, use:
+
+```gitattributes
+* zos-working-tree-encoding=IBM-1047
+*.dat -text -zos-working-tree-encoding
+```
+
+> **Behavior change (2.56.0, October 2026):** older z/OS git builds
+> treated `-text` as suppressing the encoding conversion as well. This
+> was a deviation from upstream attribute semantics and has been
+> aligned. If you relied on the old behavior, add
+> `-zos-working-tree-encoding` next to `-text` as shown above.
+
 ### .gitattributes Pattern Ordering
 
 **Important:** Rules at the BOTTOM of `.gitattributes` take precedence over rules at the TOP.
